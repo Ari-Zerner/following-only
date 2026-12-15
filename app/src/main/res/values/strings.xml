@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Following Only</string>
+    <string name="service_description">Switches the X app from For you to Following. Reads only X\'s screen and does nothing else.</string>
+    <string name="status_on">On. X\'s home stays on Following.</string>
+    <string name="status_off">Off</string>
+    <string name="steps">Turn it on in Settings: Accessibility, Following Only, Use Following Only.\n\nIf the switch is greyed out, open App info, tap the ⋮ menu, choose Allow restricted settings, then try again.</string>
+    <string name="turn_on">Turn on</string>
+    <string name="settings">Accessibility settings</string>
+    <string name="app_info">App info</string>
+    <string name="recent">Recent</string>
+    <string name="log_empty">Nothing yet</string>
+    <plurals name="switches">
+        <item quantity="one">Switched to Following once</item>
+        <item quantity="other">Switched to Following %d times</item>
+    </plurals>
+</resources>

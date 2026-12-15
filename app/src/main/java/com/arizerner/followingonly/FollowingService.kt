@@ -1,0 +1,88 @@
+package com.arizerner.followingonly
+
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.graphics.Path
+import android.graphics.Rect
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+
+/**
+ * Watches only the X app (packageNames in res/xml/service.xml). When X's home shows For you, it presses Following.
+ * Anything unexpected is logged and ignored, so X keeps working.
+ */
+class FollowingService : AccessibilityService() {
+    private val handler = Handler(Looper.getMainLooper())
+    private val policy = Policy { SystemClock.elapsedRealtime() }
+    private var pending = false
+    private var newWindow = false
+    private var lastLone = 0L
+    private var lastLoneLabels: List<String> = emptyList()
+
+    override fun onServiceConnected() { AppLog.add(this, "Service on") }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event?.packageName != X_PACKAGE) return
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) newWindow = true
+        if (pending) return
+        pending = true
+        handler.postDelayed({ pending = false; check() }, 150)   // events come in bursts; look once per burst
+    }
+
+    private fun check() {
+        try {
+            val root = rootInActiveWindow ?: return
+            if (root.packageName != X_PACKAGE) return
+            val h = resources.displayMetrics.heightPixels
+            val look = TabFinder.look(toNode(root, 0, (h * 0.4).toInt()), h)
+            if (look is Look.Lone) noteLone(look)
+            val fresh = newWindow; newWindow = false
+            when (policy.decide(look, fresh)) {
+                Policy.Act.PRESS -> press(look as Look.Tabs)
+                Policy.Act.GAVE_UP -> AppLog.add(this, "Following didn't stick after 4 presses; leaving X alone for a minute")
+                Policy.Act.NONE -> {}
+            }
+        } catch (e: Exception) {
+            AppLog.add(this, "Error, ignored: ${e.javaClass.simpleName}: ${e.message?.take(120)}")
+        }
+    }
+
+    private fun press(tabs: Look.Tabs) {
+        val info = tabs.tap.ref as? AccessibilityNodeInfo
+        val clicked = info?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+        if (clicked) {
+            AppLog.add(this, if (tabs.selected == Sel.FOR_YOU) "Switched to Following" else "Pressed Following (X didn't say which tab was on)")
+        } else {
+            val n = tabs.tap
+            val path = Path().apply { moveTo((n.left + n.right) / 2f, (n.top + n.bottom) / 2f) }
+            dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, 50)).build(), null, null)
+            AppLog.add(this, "Following wasn't pressable; tapped it instead")
+        }
+        if (tabs.selected == Sel.FOR_YOU) AppLog.bumpSwitches(this)
+    }
+
+    /** A For you with no Following beside it. Explore does this normally; logged rarely, in case X changed its home screen. */
+    private fun noteLone(l: Look.Lone) {
+        val t = SystemClock.elapsedRealtime()
+        if (l.rowLabels == lastLoneLabels && t - lastLone < 30 * 60_000) return
+        if (t - lastLone < 5 * 60_000) return
+        lastLone = t; lastLoneLabels = l.rowLabels
+        AppLog.add(this, "For you without Following, row: ${l.rowLabels.joinToString(" | ")}")
+    }
+
+    override fun onInterrupt() {}
+
+    private fun toNode(info: AccessibilityNodeInfo, depth: Int, limit: Int): Node {
+        val r = Rect().also { info.getBoundsInScreen(it) }
+        val kids = if (depth > 40) emptyList() else
+            (0 until info.childCount).mapNotNull { info.getChild(it) }.filter { it.isVisibleToUser && Rect().also { b -> it.getBoundsInScreen(b) }.top < limit }   // the tabs are near the top; skip the feed
+                .map { toNode(it, depth + 1, limit) }
+        return Node(info.text?.toString(), info.contentDescription?.toString(), r.left, r.top, r.right, r.bottom,
+            selected = info.isSelected, clickable = info.isClickable, children = kids, ref = info)
+    }
+
+    companion object { const val X_PACKAGE = "com.twitter.android" }
+}
