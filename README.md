@@ -6,6 +6,8 @@ presses Following whenever X's home shows For you. Built by Keel for Ari (keel-c
 - `app/src/main/.../Tabs.kt`: finds the For you / Following pair near the top of X's screen and decides when to press.
   Unit tests in `app/src/test`.
 - Fails open: if pressing Following doesn't stick after 4 tries in 10 s, it leaves X alone for a minute. It never covers
+  or blocks anything, so X always stays usable. No gesture permission: it only presses X's own Following button.
+  The Keel store asks Ari before each update and refuses one that adds a permission (Ari, 2026-12-15, "Do both").
   or blocks anything, so X always stays usable. Misses and errors go to the in-app log (tab labels only, no posts).
 - `fixture/`: a stand-in for X's home screen (package `com.twitter.android`) for the emulator test `ci/e2e.sh`. Never published.
 - Release: GitHub Actions builds an unsigned APK; `publish.sh` signs it on the box (key in `/root/.config/following-only`)

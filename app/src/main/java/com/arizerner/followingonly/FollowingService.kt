@@ -1,8 +1,6 @@
 package com.arizerner.followingonly
 
 import android.accessibilityservice.AccessibilityService
-import android.accessibilityservice.GestureDescription
-import android.graphics.Path
 import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
@@ -53,14 +51,12 @@ class FollowingService : AccessibilityService() {
     private fun press(tabs: Look.Tabs) {
         val info = tabs.tap.ref as? AccessibilityNodeInfo
         val clicked = info?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
-        if (clicked) {
-            AppLog.add(this, if (tabs.selected == Sel.FOR_YOU) "Switched to Following" else "Pressed Following (X didn't say which tab was on)")
-        } else {
-            val n = tabs.tap
-            val path = Path().apply { moveTo((n.left + n.right) / 2f, (n.top + n.bottom) / 2f) }
-            dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, 50)).build(), null, null)
-            AppLog.add(this, "Following wasn't pressable; tapped it instead")
+        if (!clicked) {
+            // No tapping on screen coordinates (Ari, 2026-12-15: lock it down): if X won't take a direct press, do nothing.
+            AppLog.add(this, "X didn't accept a press on Following; left it alone")
+            return
         }
+        AppLog.add(this, if (tabs.selected == Sel.FOR_YOU) "Switched to Following" else "Pressed Following (X didn't say which tab was on)")
         if (tabs.selected == Sel.FOR_YOU) AppLog.bumpSwitches(this)
     }
 
