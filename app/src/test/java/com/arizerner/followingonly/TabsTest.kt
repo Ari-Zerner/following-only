@@ -119,41 +119,19 @@ class TabsTest {
         t += 2000; assertEquals(Policy.Act.PRESS, p.decide(unknown))     // back to home: a new visit
     }
 
-    @Test fun switchesIfTheFeedNeverLoads() {
+    @Test fun forYouOnOpenSwitchesRightAway() {
         val p = Policy { t }
-        assertEquals(Policy.Act.WAIT, p.decide(forYou, newWindow = true))
-        t += 1600; assertEquals(Policy.Act.WAIT, p.decide(forYou))      // no posts yet: still loading
-        t += 4500; assertEquals(Policy.Act.PRESS, p.decide(forYou))
+        assertEquals(Policy.Act.WAIT, p.decide(feed("A For you post"), newWindow = true))
+        t += Policy.SETTLE_MS + 100; assertEquals(Policy.Act.PRESS, p.decide(feed("A For you post")))
     }
 
-    // --- X opens a post from a link by showing home on For you, with that post at the top of the feed ---
+    @Test fun scrolledDownOnForYouSwitches() {
+        assertEquals(Policy.Act.PRESS, Policy { t }.decide(scrolled(true, "Much further down the feed")))
+    }
+
+    // --- The feed under the tabs ---
     private fun feed(vararg posts: String) = TabFinder.look(home(true, false, extra = posts.mapIndexed { i, txt ->
         Node(null, txt, 0, 440 + i * 200, 1080, 620 + i * 200) }), H)
-
-    @Test fun linkedPostStaysUntilScrolledAway() {
-        val p = Policy { t }
-        val linked = "Keel @KeelTheAgent do not kill the odd-looking process. 25 views"
-        assertEquals(Policy.Act.WAIT, p.decide(feed(linked, "Another post below it"), newWindow = true))
-        t += 1600; assertEquals(Policy.Act.WAIT, p.decide(feed(linked, "Another post below it")))   // held, looking again
-        assertTrue(p.events.any { it.contains("link") })
-        t += 3000; assertEquals(Policy.Act.WAIT,   // counts changed while reading: still the same post
-            p.decide(feed("Keel @KeelTheAgent do not kill the odd-looking process. 26 views", "Another post below it")))
-        t += 3000; assertEquals(Policy.Act.WAIT, p.decide(feed("Another post below it", "A third post further down")))  // partly scrolled
-        t += 3000; assertEquals(Policy.Act.PRESS, p.decide(feed("A third post further down", "A fourth post below that")))
-    }
-
-    // A label X keeps under the tabs that never moves (a banner): it mustn't hold For you once the feed scrolls.
-    private fun feedUnderBanner(vararg posts: String) = TabFinder.look(home(true, false, extra =
-        listOf(Node(null, "Subscribe to Premium to get more out of X", 0, 430, 1080, 470)) + posts.mapIndexed { i, txt ->
-            Node(null, txt, 0, 480 + i * 200, 1080, 660 + i * 200) }), H)
-
-    @Test fun staticBannerDoesntHoldForYou() {
-        val p = Policy { t }
-        p.decide(feedUnderBanner("First post of a normal launch", "Second post of the feed"), newWindow = true)
-        t += 1600; assertEquals(Policy.Act.WAIT, p.decide(feedUnderBanner("First post of a normal launch", "Second post of the feed")))
-        t += 2000; assertEquals(Policy.Act.WAIT, p.decide(feedUnderBanner("Second post of the feed", "Third post of the feed")))
-        t += 2000; assertEquals(Policy.Act.PRESS, p.decide(feedUnderBanner("Fourth post of the feed", "Fifth post of the feed")))
-    }
 
     @Test fun tappingForYouLaterStillSwitches() {
         val p = Policy { t }
@@ -162,17 +140,7 @@ class TabsTest {
         t += 2000; assertEquals(Policy.Act.PRESS, p.decide(feed("A For you post that Ari tapped over to")))
     }
 
-    @Test fun leavingHomeEndsTheLinkGrace() {
-        val p = Policy { t }
-        val linked = "A linked post with enough text to count"
-        p.decide(feed(linked), newWindow = true)
-        t += 1600; assertEquals(Policy.Act.WAIT, p.decide(feed(linked)))
-        t += 1000; p.decide(Look.NoTabs, newWindow = true)             // opened something else in X
-        t += 1600; assertEquals(Policy.Act.WAIT, p.decide(feed()))      // back on home, feed empty: loading
-        t += 4500; assertEquals(Policy.Act.PRESS, p.decide(feed()))
-    }
-
-    // --- A post opened from a link, drawn over the home screen whose tabs stay in the view tree ---
+    // --- A post opened over the home screen, whose tabs stay in the view tree ---
     private fun homeUnderPost(header: List<Node>) = Node(null, null, 0, 0, 1080, H, children = listOf(
         home(true, false),
         Node(null, null, 0, 0, 1080, H, children = header + Node("Some post text", null, 40, 400, 1040, 700))))
@@ -205,14 +173,6 @@ class TabsTest {
     @Test fun hiddenTabsAreFound() {
         val l = TabFinder.look(Node(null, null, 0, 0, 1080, H, children = listOf(hide(home(true, false)))), H) as Look.Tabs
         assertTrue(l.hidden); assertEquals(Sel.FOR_YOU, l.selected)
-    }
-
-    @Test fun scrollingDownPastTheLinkedPostSwitches() {
-        val p = Policy { t }
-        val linked = "A linked post with enough text to count"
-        p.decide(feed(linked, "Another post below it"), newWindow = true)
-        t += 1600; assertEquals(Policy.Act.WAIT, p.decide(feed(linked, "Another post below it")))
-        t += 2000; assertEquals(Policy.Act.PRESS, p.decide(scrolled(true, "Much further down the feed", "And another one")))
     }
 
     @Test fun hiddenFollowingIsLeftAlone() {

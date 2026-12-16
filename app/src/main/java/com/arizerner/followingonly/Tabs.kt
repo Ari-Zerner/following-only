@@ -170,37 +170,18 @@ class Policy(private val now: () -> Long) {
 
     enum class Act { NONE, PRESS, GAVE_UP, WAIT }
 
-    companion object { const val SETTLE_MS = 1500L }
+    companion object { const val SETTLE_MS = 400L }
+
+    /** Log lines for the service. */
+    val events = mutableListOf<String>()
 
     /** [newWindow]: X opened or switched screens since the last look (not just scrolled), so it's a new visit. */
-    /**
-     * X opens a post from a link by showing home on For you with that post at the top of the feed. So when X opens
-     * straight onto For you, For you is left alone while the first post shown stays on screen; once Ari scrolls past
-     * it or leaves home, the usual switch applies.
-     */
-    private var linkGraceArmed = false
-    private var linkPost: MutableList<Post>? = null   // first labels under the tabs when X opened, with their positions
-    val events = mutableListOf<String>()   // lines for the service's log
-
     fun decide(look: Look, newWindow: Boolean = false): Act {
         val t = now()
-        if (newWindow) { pressedThisVisit = false; windowAt = t; linkGraceArmed = true; linkPost = null }
+        if (newWindow) { pressedThisVisit = false; windowAt = t }
         if (look !is Look.Tabs) return Act.NONE
-        // X just opened or changed screens: wait for the feed to load. The service looks again after SETTLE_MS.
+        // X just opened or changed screens: give it a moment to draw. The service looks again after SETTLE_MS.
         if (t - windowAt < SETTLE_MS) return Act.WAIT
-        if (linkGraceArmed) {
-            if (look.selected == Sel.FOR_YOU && look.posts.isEmpty() && t - windowAt < 6000) return Act.WAIT  // feed still loading
-            linkGraceArmed = false
-            if (look.selected == Sel.FOR_YOU && look.posts.isNotEmpty()) {
-                linkPost = look.posts.take(5).map { Post(it.label.take(40), it.top) }.toMutableList()
-                events += "X opened on For you (a link, probably); leaving it until the first post scrolls away"
-            }
-        }
-        if (linkPost != null) {
-            if (look.selected == Sel.FOR_YOU && stillOnLinkedPost(look.posts)) return Act.WAIT  // look again soon, even if X sends no events while scrolling
-            linkPost = null
-            events += "Left the opened post; back to switching"
-        }
         if (t < backoffUntil) return Act.NONE
         val want = when (look.selected) {
             Sel.FOLLOWING -> { pressesInBurst = 0; return Act.NONE }
@@ -215,18 +196,5 @@ class Policy(private val now: () -> Long) {
         }
         pressesInBurst++; lastPress = t; pressedThisVisit = true
         return Act.PRESS
-    }
-
-    /**
-     * Whether the post X opened on is still on screen. Some labels under the tabs never move (a banner, a header
-     * X keeps there), so a label that stays put while others have moved is dropped as part of X's frame, not the
-     * post; otherwise it would hold For you forever (Ari, 2026-12-16: "it doesn't auto switch even after scrolling").
-     */
-    private fun stillOnLinkedPost(now: List<Post>): Boolean {
-        val anchors = linkPost ?: return false
-        val found = anchors.map { a -> a to now.firstOrNull { it.label.startsWith(a.label) } }
-        val moved = found.any { (a, n) -> n == null || n.top != a.top }
-        if (moved) anchors.removeAll { a -> found.first { it.first === a }.second?.top == a.top }  // unmoved while others moved: X's frame
-        return found.any { (a, n) -> n != null && anchors.any { it === a } }
     }
 }
