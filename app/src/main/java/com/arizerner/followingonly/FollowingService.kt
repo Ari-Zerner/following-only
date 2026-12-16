@@ -61,7 +61,8 @@ class FollowingService : AccessibilityService() {
             AppLog.add(this, "X didn't accept a press on Following; left it alone")
             return
         }
-        AppLog.add(this, if (tabs.selected == Sel.FOR_YOU) "Switched to Following" else "Pressed Following (X didn't say which tab was on)")
+        AppLog.add(this, if (tabs.hidden) "Switched to Following (tabs scrolled out of view)"
+            else if (tabs.selected == Sel.FOR_YOU) "Switched to Following" else "Pressed Following (X didn't say which tab was on)")
         if (tabs.selected == Sel.FOR_YOU) AppLog.bumpSwitches(this)
     }
 
@@ -88,10 +89,11 @@ class FollowingService : AccessibilityService() {
     private fun toNode(info: AccessibilityNodeInfo, depth: Int, limit: Int): Node {
         val r = Rect().also { info.getBoundsInScreen(it) }
         val kids = if (depth > 40) emptyList() else
-            (0 until info.childCount).mapNotNull { info.getChild(it) }.filter { it.isVisibleToUser && Rect().also { b -> it.getBoundsInScreen(b) }.top < limit }   // the tabs are near the top; skip the feed
+            (0 until info.childCount).mapNotNull { info.getChild(it) }.filter { Rect().also { b -> it.getBoundsInScreen(b) }.top < limit }   // the tabs are near the top; skip the feed
                 .map { toNode(it, depth + 1, limit) }
         return Node(info.text?.toString(), info.contentDescription?.toString(), r.left, r.top, r.right, r.bottom,
-            selected = info.isSelected, clickable = info.isClickable, children = kids, ref = info)
+            selected = info.isSelected, clickable = info.isClickable, children = kids, ref = info,
+            visible = info.isVisibleToUser)
     }
 
     companion object { const val X_PACKAGE = "com.twitter.android" }

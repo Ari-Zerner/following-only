@@ -195,6 +195,36 @@ class TabsTest {
         assertEquals(Sel.FOR_YOU, (TabFinder.look(root, H) as Look.Tabs).selected)
     }
 
+    // --- Scrolling down hides X's tab row; it stays in the tree, not visible ---
+    private fun hide(n: Node): Node = Node(n.text, n.desc, n.left, n.top, n.right, n.bottom, n.selected, n.clickable,
+        n.children.map { hide(it) }, visible = false)
+    private fun scrolled(forYouSel: Boolean, vararg posts: String) = TabFinder.look(Node(null, null, 0, 0, 1080, H, children = listOf(
+        hide(Node(null, null, 0, -120, 1080, 0, children = listOf(tab("For you", 0, forYouSel), tab("Following", 400, !forYouSel)))),
+    ) + posts.mapIndexed { i, txt -> Node(null, txt, 0, 100 + i * 200, 1080, 280 + i * 200) }), H)
+
+    @Test fun hiddenTabsAreFound() {
+        val l = TabFinder.look(Node(null, null, 0, 0, 1080, H, children = listOf(hide(home(true, false)))), H) as Look.Tabs
+        assertTrue(l.hidden); assertEquals(Sel.FOR_YOU, l.selected)
+    }
+
+    @Test fun scrollingDownPastTheLinkedPostSwitches() {
+        val p = Policy { t }
+        val linked = "A linked post with enough text to count"
+        p.decide(feed(linked, "Another post below it"), newWindow = true)
+        t += 1600; assertEquals(Policy.Act.WAIT, p.decide(feed(linked, "Another post below it")))
+        t += 2000; assertEquals(Policy.Act.PRESS, p.decide(scrolled(true, "Much further down the feed", "And another one")))
+    }
+
+    @Test fun hiddenFollowingIsLeftAlone() {
+        assertEquals(Policy.Act.NONE, Policy { t }.decide(scrolled(false, "A post in Following")))
+    }
+
+    @Test fun visibleExploreBeatsHiddenHome() {
+        val root = Node(null, null, 0, 0, 1080, H, children = listOf(hide(home(true, false)),
+            Node(null, null, 0, 300, 1080, 420, children = listOf(Node("For You", null, 0, 330, 300, 390), Node("Trending", null, 400, 330, 700, 390)))))
+        assertTrue(TabFinder.look(root, H) is Look.Lone)
+    }
+
     @Test fun nothingOutsideHome() {
         val p = Policy { t }
         assertEquals(Policy.Act.NONE, p.decide(Look.NoTabs))

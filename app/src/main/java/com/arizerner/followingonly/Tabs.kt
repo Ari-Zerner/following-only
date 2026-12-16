@@ -14,6 +14,8 @@ class Node(
     val clickable: Boolean = false,
     val children: List<Node> = emptyList(),
     val ref: Any? = null,
+    /** Shown on screen. X keeps its tab row in the view tree, hidden, while the feed is scrolled down. */
+    val visible: Boolean = true,
 ) {
     var parent: Node? = null
         private set
@@ -39,7 +41,9 @@ sealed class Look {
     object NoTabs : Look()
     /** The pair is there. [tap] is what to press to get to Following. */
     /** [posts]: labels of the feed items under the tab row, top first (used only to tell when a post scrolls away). */
-    class Tabs(val selected: Sel, val tap: Node, val forYou: Node, val posts: List<Post> = emptyList()) : Look()
+    /** [hidden]: the tab row is scrolled out of view (X hides it while scrolling down) but still in the tree. */
+    class Tabs(val selected: Sel, val tap: Node, val forYou: Node, val posts: List<Post> = emptyList(),
+               val hidden: Boolean = false) : Look()
     /** The tab row is in X's view tree but another screen (an opened post) is drawn over it: leave it alone. */
     class Covered(val by: String) : Look()
     /** A "For you" near the top with no "Following" beside it (Explore, or X changed its layout). */
@@ -55,20 +59,21 @@ object TabFinder {
     fun look(root: Node, screenHeight: Int): Look {
         val all = mutableListOf<Node>()
         walk(root, all)
+        val shown = all.filter { it.visible }
         val topLimit = screenHeight * 0.4
-        val near = all.filter { it.top < topLimit && it.bottom > it.top && it.label.length <= 40 }
+        val near = shown.filter { it.top < topLimit && it.bottom > it.top && it.label.length <= 40 }
         val forYous = near.filter { FOR_YOU.matches(it.label) }
         val followings = near.filter { FOLLOWING.matches(it.label) }
         for (f in forYous) {
             val g = followings.firstOrNull { sameRow(f, it) && !f.contains(it) && !it.contains(f) } ?: continue
-            covering(f, g, all, screenHeight)?.let { return Look.Covered(it) }
-            val rowBottom = maxOf(f.bottom, g.bottom)
             val row = generateSequence(f) { it.parent }.first { it.contains(g) }
-            val posts = all.filter { it.top >= rowBottom && it.label.length >= 15 && !row.contains(it) }
+            covering(row, shown, screenHeight)?.let { return Look.Covered(it) }
+            val rowBottom = maxOf(f.bottom, g.bottom)
+            val posts = shown.filter { it.top >= rowBottom && it.label.length >= 15 && !row.contains(it) }
                 .sortedBy { it.top }.distinctBy { it.label }.take(12).map { Post(it.label, it.top) }
             return Look.Tabs(selection(f, g), clickTarget(g, f), f, posts)
         }
-        val f = forYous.firstOrNull() ?: return Look.NoTabs
+        val f = forYous.firstOrNull() ?: return hiddenTabs(all, shown, screenHeight) ?: Look.NoTabs
         val row = near.filter { sameRow(f, it) && it.label.isNotEmpty() && it.label.length <= 25 }
             .map { it.label }.distinct().take(8)
         return Look.Lone(row)
@@ -83,13 +88,34 @@ object TabFinder {
      * Whether a post (or another screen) is open over X's home, whose tab row can stay in the view tree underneath.
      * X's home has no back button or "Post" title at the top; a post screen has both. Returns the sign, or null.
      */
-    private fun covering(f: Node, g: Node, all: List<Node>, screenHeight: Int): String? {
-        val row = generateSequence(f) { it.parent }.first { it.contains(g) }
-        val top = all.filter { it.top < screenHeight * 0.15 && it.bottom > it.top && !row.contains(it) }
+    private fun covering(row: Node, shown: List<Node>, screenHeight: Int): String? {
+        val top = shown.filter { it.top < screenHeight * 0.15 && it.bottom > it.top && !row.contains(it) }
         top.firstOrNull { BACK.matches(it.label) }?.let { return "back button" }
         top.firstOrNull { POST_TITLE.matches(it.label) }?.let { return "\"${it.label}\" title" }
         return null
     }
+
+    /**
+     * Home scrolled down: X hides the tab row but keeps it in the tree. A hidden For you and Following under one small
+     * parent (the row) count, with the visible feed as the posts. Only used when no For you is visible at all.
+     */
+    private fun hiddenTabs(all: List<Node>, shown: List<Node>, screenHeight: Int): Look? {
+        val hid = all.filter { !it.visible && it.label.isNotEmpty() && it.label.length <= 40 }
+        for (f in hid.filter { FOR_YOU.matches(it.label) }) {
+            for (g in hid.filter { FOLLOWING.matches(it.label) }) {
+                if (f.contains(g) || g.contains(f)) continue
+                val row = generateSequence(f) { it.parent }.firstOrNull { it.contains(g) } ?: continue
+                if (size(row) > 30) continue
+                covering(row, shown, screenHeight)?.let { return Look.Covered(it) }
+                val posts = shown.filter { it.label.length >= 15 }.sortedBy { it.top }.distinctBy { it.label }.take(12)
+                    .map { Post(it.label, it.top) }
+                return Look.Tabs(selection(f, g), clickTarget(g, f), f, posts, hidden = true)
+            }
+        }
+        return null
+    }
+
+    private fun size(n: Node): Int = 1 + n.children.sumOf { size(it) }
 
     private fun sameRow(a: Node, b: Node): Boolean {
         val h = maxOf(a.bottom - a.top, b.bottom - b.top, 1)
@@ -179,7 +205,7 @@ class Policy(private val now: () -> Long) {
         val want = when (look.selected) {
             Sel.FOLLOWING -> { pressesInBurst = 0; return Act.NONE }
             Sel.FOR_YOU -> true
-            Sel.UNKNOWN -> !pressedThisVisit   // can't tell which tab is on: press Following once per visit, not after every scroll
+            Sel.UNKNOWN -> !look.hidden && !pressedThisVisit   // can't tell which tab is on: press Following once per visit, not after every scroll
         }
         if (!want || t - lastPress < 700) return Act.NONE
         if (t - burstStart > 10_000) { burstStart = t; pressesInBurst = 0 }
