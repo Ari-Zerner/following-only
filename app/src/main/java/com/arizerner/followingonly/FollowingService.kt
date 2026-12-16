@@ -17,6 +17,7 @@ class FollowingService : AccessibilityService() {
     private val policy = Policy { SystemClock.elapsedRealtime() }
     private var pending = false
     private var newWindow = false
+    private val recheck = Runnable { check() }   // one pending re-check at a time
     private var lastLone = 0L
     private var lastLoneLabels: List<String> = emptyList()
 
@@ -44,7 +45,7 @@ class FollowingService : AccessibilityService() {
             when (act) {
                 Policy.Act.PRESS -> press(look as Look.Tabs)
                 Policy.Act.GAVE_UP -> AppLog.add(this, "Following didn't stick after 4 presses; leaving X alone for a minute")
-                Policy.Act.WAIT -> handler.postDelayed({ check() }, Policy.SETTLE_MS + 100)
+                Policy.Act.WAIT -> { handler.removeCallbacks(recheck); handler.postDelayed(recheck, Policy.SETTLE_MS + 100) }
                 Policy.Act.NONE -> {}
             }
         } catch (e: Exception) {

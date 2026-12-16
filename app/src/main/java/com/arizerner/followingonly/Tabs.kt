@@ -31,12 +31,15 @@ class Node(
 
 enum class Sel { FOR_YOU, FOLLOWING, UNKNOWN }
 
+/** A label under the tab row and where it sits on screen. */
+data class Post(val label: String, val top: Int)
+
 sealed class Look {
     /** No For you / Following pair on screen: X is showing something else. */
     object NoTabs : Look()
     /** The pair is there. [tap] is what to press to get to Following. */
     /** [posts]: labels of the feed items under the tab row, top first (used only to tell when a post scrolls away). */
-    class Tabs(val selected: Sel, val tap: Node, val forYou: Node, val posts: List<String> = emptyList()) : Look()
+    class Tabs(val selected: Sel, val tap: Node, val forYou: Node, val posts: List<Post> = emptyList()) : Look()
     /** The tab row is in X's view tree but another screen (an opened post) is drawn over it: leave it alone. */
     class Covered(val by: String) : Look()
     /** A "For you" near the top with no "Following" beside it (Explore, or X changed its layout). */
@@ -62,7 +65,7 @@ object TabFinder {
             val rowBottom = maxOf(f.bottom, g.bottom)
             val row = generateSequence(f) { it.parent }.first { it.contains(g) }
             val posts = all.filter { it.top >= rowBottom && it.label.length >= 15 && !row.contains(it) }
-                .sortedBy { it.top }.map { it.label }.distinct().take(12)
+                .sortedBy { it.top }.distinctBy { it.label }.take(12).map { Post(it.label, it.top) }
             return Look.Tabs(selection(f, g), clickTarget(g, f), f, posts)
         }
         val f = forYous.firstOrNull() ?: return Look.NoTabs
@@ -150,7 +153,7 @@ class Policy(private val now: () -> Long) {
      * it or leaves home, the usual switch applies.
      */
     private var linkGraceArmed = false
-    private var linkPost: List<String>? = null   // first labels of the linked post (name line, text, ...)
+    private var linkPost: MutableList<Post>? = null   // first labels under the tabs when X opened, with their positions
     val events = mutableListOf<String>()   // lines for the service's log
 
     fun decide(look: Look, newWindow: Boolean = false): Act {
@@ -163,13 +166,14 @@ class Policy(private val now: () -> Long) {
             if (look.selected == Sel.FOR_YOU && look.posts.isEmpty() && t - windowAt < 6000) return Act.WAIT  // feed still loading
             linkGraceArmed = false
             if (look.selected == Sel.FOR_YOU && look.posts.isNotEmpty()) {
-                linkPost = look.posts.take(3).map { it.take(40) }
+                linkPost = look.posts.take(5).map { Post(it.label.take(40), it.top) }.toMutableList()
                 events += "X opened on For you (a link, probably); leaving it until the first post scrolls away"
             }
         }
-        linkPost?.let { p ->
-            if (look.selected == Sel.FOR_YOU && look.posts.any { l -> p.any { l.startsWith(it) } }) return Act.NONE
+        if (linkPost != null) {
+            if (look.selected == Sel.FOR_YOU && stillOnLinkedPost(look.posts)) return Act.WAIT  // look again soon, even if X sends no events while scrolling
             linkPost = null
+            events += "Left the opened post; back to switching"
         }
         if (t < backoffUntil) return Act.NONE
         val want = when (look.selected) {
@@ -187,4 +191,16 @@ class Policy(private val now: () -> Long) {
         return Act.PRESS
     }
 
+    /**
+     * Whether the post X opened on is still on screen. Some labels under the tabs never move (a banner, a header
+     * X keeps there), so a label that stays put while others have moved is dropped as part of X's frame, not the
+     * post; otherwise it would hold For you forever (Ari, 2026-12-16: "it doesn't auto switch even after scrolling").
+     */
+    private fun stillOnLinkedPost(now: List<Post>): Boolean {
+        val anchors = linkPost ?: return false
+        val found = anchors.map { a -> a to now.firstOrNull { it.label.startsWith(a.label) } }
+        val moved = found.any { (a, n) -> n == null || n.top != a.top }
+        if (moved) anchors.removeAll { a -> found.first { it.first === a }.second?.top == a.top }  // unmoved while others moved: X's frame
+        return found.any { (a, n) -> n != null && anchors.any { it === a } }
+    }
 }

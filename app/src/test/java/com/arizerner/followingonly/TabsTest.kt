@@ -134,12 +134,25 @@ class TabsTest {
         val p = Policy { t }
         val linked = "Keel @KeelTheAgent do not kill the odd-looking process. 25 views"
         assertEquals(Policy.Act.WAIT, p.decide(feed(linked, "Another post below it"), newWindow = true))
-        t += 1600; assertEquals(Policy.Act.NONE, p.decide(feed(linked, "Another post below it")))
+        t += 1600; assertEquals(Policy.Act.WAIT, p.decide(feed(linked, "Another post below it")))   // held, looking again
         assertTrue(p.events.any { it.contains("link") })
-        t += 3000; assertEquals(Policy.Act.NONE,   // counts changed while reading: still the same post
+        t += 3000; assertEquals(Policy.Act.WAIT,   // counts changed while reading: still the same post
             p.decide(feed("Keel @KeelTheAgent do not kill the odd-looking process. 26 views", "Another post below it")))
-        t += 3000; assertEquals(Policy.Act.NONE, p.decide(feed("Another post below it", "A third post further down")))  // partly scrolled
+        t += 3000; assertEquals(Policy.Act.WAIT, p.decide(feed("Another post below it", "A third post further down")))  // partly scrolled
         t += 3000; assertEquals(Policy.Act.PRESS, p.decide(feed("A third post further down", "A fourth post below that")))
+    }
+
+    // A label X keeps under the tabs that never moves (a banner): it mustn't hold For you once the feed scrolls.
+    private fun feedUnderBanner(vararg posts: String) = TabFinder.look(home(true, false, extra =
+        listOf(Node(null, "Subscribe to Premium to get more out of X", 0, 430, 1080, 470)) + posts.mapIndexed { i, txt ->
+            Node(null, txt, 0, 480 + i * 200, 1080, 660 + i * 200) }), H)
+
+    @Test fun staticBannerDoesntHoldForYou() {
+        val p = Policy { t }
+        p.decide(feedUnderBanner("First post of a normal launch", "Second post of the feed"), newWindow = true)
+        t += 1600; assertEquals(Policy.Act.WAIT, p.decide(feedUnderBanner("First post of a normal launch", "Second post of the feed")))
+        t += 2000; assertEquals(Policy.Act.WAIT, p.decide(feedUnderBanner("Second post of the feed", "Third post of the feed")))
+        t += 2000; assertEquals(Policy.Act.PRESS, p.decide(feedUnderBanner("Fourth post of the feed", "Fifth post of the feed")))
     }
 
     @Test fun tappingForYouLaterStillSwitches() {
@@ -153,7 +166,7 @@ class TabsTest {
         val p = Policy { t }
         val linked = "A linked post with enough text to count"
         p.decide(feed(linked), newWindow = true)
-        t += 1600; assertEquals(Policy.Act.NONE, p.decide(feed(linked)))
+        t += 1600; assertEquals(Policy.Act.WAIT, p.decide(feed(linked)))
         t += 1000; p.decide(Look.NoTabs, newWindow = true)             // opened something else in X
         t += 1600; assertEquals(Policy.Act.WAIT, p.decide(feed()))      // back on home, feed empty: loading
         t += 4500; assertEquals(Policy.Act.PRESS, p.decide(feed()))
