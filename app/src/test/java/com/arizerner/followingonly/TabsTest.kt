@@ -119,11 +119,44 @@ class TabsTest {
         t += 2000; assertEquals(Policy.Act.PRESS, p.decide(unknown))     // back to home: a new visit
     }
 
-    @Test fun waitsAfterXOpensThenSwitches() {
+    @Test fun switchesIfTheFeedNeverLoads() {
         val p = Policy { t }
         assertEquals(Policy.Act.WAIT, p.decide(forYou, newWindow = true))
-        t += 500; assertEquals(Policy.Act.WAIT, p.decide(forYou))
-        t += 1100; assertEquals(Policy.Act.PRESS, p.decide(forYou))
+        t += 1600; assertEquals(Policy.Act.WAIT, p.decide(forYou))      // no posts yet: still loading
+        t += 4500; assertEquals(Policy.Act.PRESS, p.decide(forYou))
+    }
+
+    // --- X opens a post from a link by showing home on For you, with that post at the top of the feed ---
+    private fun feed(vararg posts: String) = TabFinder.look(home(true, false, extra = posts.mapIndexed { i, txt ->
+        Node(null, txt, 0, 440 + i * 200, 1080, 620 + i * 200) }), H)
+
+    @Test fun linkedPostStaysUntilScrolledAway() {
+        val p = Policy { t }
+        val linked = "Keel @KeelTheAgent do not kill the odd-looking process. 25 views"
+        assertEquals(Policy.Act.WAIT, p.decide(feed(linked, "Another post below it"), newWindow = true))
+        t += 1600; assertEquals(Policy.Act.NONE, p.decide(feed(linked, "Another post below it")))
+        assertTrue(p.events.any { it.contains("link") })
+        t += 3000; assertEquals(Policy.Act.NONE,   // counts changed while reading: still the same post
+            p.decide(feed("Keel @KeelTheAgent do not kill the odd-looking process. 26 views", "Another post below it")))
+        t += 3000; assertEquals(Policy.Act.NONE, p.decide(feed("Another post below it", "A third post further down")))  // partly scrolled
+        t += 3000; assertEquals(Policy.Act.PRESS, p.decide(feed("A third post further down", "A fourth post below that")))
+    }
+
+    @Test fun tappingForYouLaterStillSwitches() {
+        val p = Policy { t }
+        assertEquals(Policy.Act.WAIT, p.decide(following, newWindow = true))
+        t += 2000; assertEquals(Policy.Act.NONE, p.decide(following))
+        t += 2000; assertEquals(Policy.Act.PRESS, p.decide(feed("A For you post that Ari tapped over to")))
+    }
+
+    @Test fun leavingHomeEndsTheLinkGrace() {
+        val p = Policy { t }
+        val linked = "A linked post with enough text to count"
+        p.decide(feed(linked), newWindow = true)
+        t += 1600; assertEquals(Policy.Act.NONE, p.decide(feed(linked)))
+        t += 1000; p.decide(Look.NoTabs, newWindow = true)             // opened something else in X
+        t += 1600; assertEquals(Policy.Act.WAIT, p.decide(feed()))      // back on home, feed empty: loading
+        t += 4500; assertEquals(Policy.Act.PRESS, p.decide(feed()))
     }
 
     // --- A post opened from a link, drawn over the home screen whose tabs stay in the view tree ---

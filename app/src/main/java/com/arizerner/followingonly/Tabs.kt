@@ -35,7 +35,8 @@ sealed class Look {
     /** No For you / Following pair on screen: X is showing something else. */
     object NoTabs : Look()
     /** The pair is there. [tap] is what to press to get to Following. */
-    class Tabs(val selected: Sel, val tap: Node, val forYou: Node) : Look()
+    /** [posts]: labels of the feed items under the tab row, top first (used only to tell when a post scrolls away). */
+    class Tabs(val selected: Sel, val tap: Node, val forYou: Node, val posts: List<String> = emptyList()) : Look()
     /** The tab row is in X's view tree but another screen (an opened post) is drawn over it: leave it alone. */
     class Covered(val by: String) : Look()
     /** A "For you" near the top with no "Following" beside it (Explore, or X changed its layout). */
@@ -58,7 +59,11 @@ object TabFinder {
         for (f in forYous) {
             val g = followings.firstOrNull { sameRow(f, it) && !f.contains(it) && !it.contains(f) } ?: continue
             covering(f, g, all, screenHeight)?.let { return Look.Covered(it) }
-            return Look.Tabs(selection(f, g), clickTarget(g, f), f)
+            val rowBottom = maxOf(f.bottom, g.bottom)
+            val row = generateSequence(f) { it.parent }.first { it.contains(g) }
+            val posts = all.filter { it.top >= rowBottom && it.label.length >= 15 && !row.contains(it) }
+                .sortedBy { it.top }.map { it.label }.distinct().take(12)
+            return Look.Tabs(selection(f, g), clickTarget(g, f), f, posts)
         }
         val f = forYous.firstOrNull() ?: return Look.NoTabs
         val row = near.filter { sameRow(f, it) && it.label.isNotEmpty() && it.label.length <= 25 }
@@ -139,13 +144,33 @@ class Policy(private val now: () -> Long) {
     companion object { const val SETTLE_MS = 1500L }
 
     /** [newWindow]: X opened or switched screens since the last look (not just scrolled), so it's a new visit. */
+    /**
+     * X opens a post from a link by showing home on For you with that post at the top of the feed. So when X opens
+     * straight onto For you, For you is left alone while the first post shown stays on screen; once Ari scrolls past
+     * it or leaves home, the usual switch applies.
+     */
+    private var linkGraceArmed = false
+    private var linkPost: List<String>? = null   // first labels of the linked post (name line, text, ...)
+    val events = mutableListOf<String>()   // lines for the service's log
+
     fun decide(look: Look, newWindow: Boolean = false): Act {
         val t = now()
-        if (newWindow) { pressedThisVisit = false; windowAt = t }
+        if (newWindow) { pressedThisVisit = false; windowAt = t; linkGraceArmed = true; linkPost = null }
         if (look !is Look.Tabs) return Act.NONE
-        // X just opened or changed screens: wait for it to settle, so a post opened from a link can appear over the
-        // home first. The service looks again after SETTLE_MS.
+        // X just opened or changed screens: wait for the feed to load. The service looks again after SETTLE_MS.
         if (t - windowAt < SETTLE_MS) return Act.WAIT
+        if (linkGraceArmed) {
+            if (look.selected == Sel.FOR_YOU && look.posts.isEmpty() && t - windowAt < 6000) return Act.WAIT  // feed still loading
+            linkGraceArmed = false
+            if (look.selected == Sel.FOR_YOU && look.posts.isNotEmpty()) {
+                linkPost = look.posts.take(3).map { it.take(40) }
+                events += "X opened on For you (a link, probably); leaving it until the first post scrolls away"
+            }
+        }
+        linkPost?.let { p ->
+            if (look.selected == Sel.FOR_YOU && look.posts.any { l -> p.any { l.startsWith(it) } }) return Act.NONE
+            linkPost = null
+        }
         if (t < backoffUntil) return Act.NONE
         val want = when (look.selected) {
             Sel.FOLLOWING -> { pressesInBurst = 0; return Act.NONE }
@@ -161,4 +186,5 @@ class Policy(private val now: () -> Long) {
         pressesInBurst++; lastPress = t; pressedThisVisit = true
         return Act.PRESS
     }
+
 }

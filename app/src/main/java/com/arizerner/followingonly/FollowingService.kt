@@ -39,7 +39,9 @@ class FollowingService : AccessibilityService() {
             if (look is Look.Lone) noteLone(look)
             if (look is Look.Covered) noteCovered(look)
             val fresh = newWindow; newWindow = false
-            when (policy.decide(look, fresh)) {
+            val act = policy.decide(look, fresh)
+            policy.events.forEach { AppLog.add(this, it) }; policy.events.clear()
+            when (act) {
                 Policy.Act.PRESS -> press(look as Look.Tabs)
                 Policy.Act.GAVE_UP -> AppLog.add(this, "Following didn't stick after 4 presses; leaving X alone for a minute")
                 Policy.Act.WAIT -> handler.postDelayed({ check() }, Policy.SETTLE_MS + 100)
