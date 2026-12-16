@@ -37,10 +37,12 @@ class FollowingService : AccessibilityService() {
             val h = resources.displayMetrics.heightPixels
             val look = TabFinder.look(toNode(root, 0, (h * 0.4).toInt()), h)
             if (look is Look.Lone) noteLone(look)
+            if (look is Look.Covered) noteCovered(look)
             val fresh = newWindow; newWindow = false
             when (policy.decide(look, fresh)) {
                 Policy.Act.PRESS -> press(look as Look.Tabs)
                 Policy.Act.GAVE_UP -> AppLog.add(this, "Following didn't stick after 4 presses; leaving X alone for a minute")
+                Policy.Act.WAIT -> handler.postDelayed({ check() }, Policy.SETTLE_MS + 100)
                 Policy.Act.NONE -> {}
             }
         } catch (e: Exception) {
@@ -67,6 +69,15 @@ class FollowingService : AccessibilityService() {
         if (t - lastLone < 5 * 60_000) return
         lastLone = t; lastLoneLabels = l.rowLabels
         AppLog.add(this, "For you without Following, row: ${l.rowLabels.joinToString(" | ")}")
+    }
+
+    private var lastCovered = 0L
+    /** A post open over the home tabs: left alone, logged at most every 10 minutes. */
+    private fun noteCovered(c: Look.Covered) {
+        val t = SystemClock.elapsedRealtime()
+        if (t - lastCovered < 10 * 60_000) return
+        lastCovered = t
+        AppLog.add(this, "A post is open over the tabs (${c.by}); left alone")
     }
 
     override fun onInterrupt() {}

@@ -36,6 +36,8 @@ sealed class Look {
     object NoTabs : Look()
     /** The pair is there. [tap] is what to press to get to Following. */
     class Tabs(val selected: Sel, val tap: Node, val forYou: Node) : Look()
+    /** The tab row is in X's view tree but another screen (an opened post) is drawn over it: leave it alone. */
+    class Covered(val by: String) : Look()
     /** A "For you" near the top with no "Following" beside it (Explore, or X changed its layout). */
     class Lone(val rowLabels: List<String>) : Look()
 }
@@ -55,6 +57,7 @@ object TabFinder {
         val followings = near.filter { FOLLOWING.matches(it.label) }
         for (f in forYous) {
             val g = followings.firstOrNull { sameRow(f, it) && !f.contains(it) && !it.contains(f) } ?: continue
+            covering(f, g, all, screenHeight)?.let { return Look.Covered(it) }
             return Look.Tabs(selection(f, g), clickTarget(g, f), f)
         }
         val f = forYous.firstOrNull() ?: return Look.NoTabs
@@ -64,6 +67,21 @@ object TabFinder {
     }
 
     private fun walk(n: Node, out: MutableList<Node>) { out += n; n.children.forEach { walk(it, out) } }
+
+    private val BACK = Regex("^(navigate up|back|go back)$", RegexOption.IGNORE_CASE)
+    private val POST_TITLE = Regex("^(post|thread|tweet)$", RegexOption.IGNORE_CASE)
+
+    /**
+     * Whether a post (or another screen) is open over X's home, whose tab row can stay in the view tree underneath.
+     * X's home has no back button or "Post" title at the top; a post screen has both. Returns the sign, or null.
+     */
+    private fun covering(f: Node, g: Node, all: List<Node>, screenHeight: Int): String? {
+        val row = generateSequence(f) { it.parent }.first { it.contains(g) }
+        val top = all.filter { it.top < screenHeight * 0.15 && it.bottom > it.top && !row.contains(it) }
+        top.firstOrNull { BACK.matches(it.label) }?.let { return "back button" }
+        top.firstOrNull { POST_TITLE.matches(it.label) }?.let { return "\"${it.label}\" title" }
+        return null
+    }
 
     private fun sameRow(a: Node, b: Node): Boolean {
         val h = maxOf(a.bottom - a.top, b.bottom - b.top, 1)
@@ -114,14 +132,20 @@ class Policy(private val now: () -> Long) {
     private var burstStart = 0L
     private var backoffUntil = 0L
     private var pressedThisVisit = false
+    private var windowAt = Long.MIN_VALUE / 2
 
-    enum class Act { NONE, PRESS, GAVE_UP }
+    enum class Act { NONE, PRESS, GAVE_UP, WAIT }
+
+    companion object { const val SETTLE_MS = 1500L }
 
     /** [newWindow]: X opened or switched screens since the last look (not just scrolled), so it's a new visit. */
     fun decide(look: Look, newWindow: Boolean = false): Act {
         val t = now()
-        if (newWindow) pressedThisVisit = false
+        if (newWindow) { pressedThisVisit = false; windowAt = t }
         if (look !is Look.Tabs) return Act.NONE
+        // X just opened or changed screens: wait for it to settle, so a post opened from a link can appear over the
+        // home first. The service looks again after SETTLE_MS.
+        if (t - windowAt < SETTLE_MS) return Act.WAIT
         if (t < backoffUntil) return Act.NONE
         val want = when (look.selected) {
             Sel.FOLLOWING -> { pressesInBurst = 0; return Act.NONE }

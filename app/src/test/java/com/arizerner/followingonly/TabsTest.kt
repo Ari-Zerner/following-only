@@ -110,12 +110,43 @@ class TabsTest {
 
     @Test fun unknownPressesOncePerVisit() {
         val p = Policy { t }
-        assertEquals(Policy.Act.PRESS, p.decide(unknown, newWindow = true))
+        assertEquals(Policy.Act.WAIT, p.decide(unknown, newWindow = true))   // X just opened: let it settle
+        t += 1600; assertEquals(Policy.Act.PRESS, p.decide(unknown))
         t += 1000; assertEquals(Policy.Act.NONE, p.decide(unknown))
         t += 1000; assertEquals(Policy.Act.NONE, p.decide(Look.NoTabs))  // scrolled: X hides the tab row
         t += 5000; assertEquals(Policy.Act.NONE, p.decide(unknown))      // scrolled back up: same visit, no press
         t += 1000; assertEquals(Policy.Act.NONE, p.decide(Look.NoTabs, newWindow = true))  // opened a post
-        t += 1000; assertEquals(Policy.Act.PRESS, p.decide(unknown, newWindow = true))     // back to home: a new visit
+        t += 2000; assertEquals(Policy.Act.PRESS, p.decide(unknown))     // back to home: a new visit
+    }
+
+    @Test fun waitsAfterXOpensThenSwitches() {
+        val p = Policy { t }
+        assertEquals(Policy.Act.WAIT, p.decide(forYou, newWindow = true))
+        t += 500; assertEquals(Policy.Act.WAIT, p.decide(forYou))
+        t += 1100; assertEquals(Policy.Act.PRESS, p.decide(forYou))
+    }
+
+    // --- A post opened from a link, drawn over the home screen whose tabs stay in the view tree ---
+    private fun homeUnderPost(header: List<Node>) = Node(null, null, 0, 0, 1080, H, children = listOf(
+        home(true, false),
+        Node(null, null, 0, 0, 1080, H, children = header + Node("Some post text", null, 40, 400, 1040, 700))))
+
+    @Test fun postWithBackButtonIsLeftAlone() {
+        val l = TabFinder.look(homeUnderPost(listOf(Node(null, "Navigate up", 0, 80, 140, 220, clickable = true))), H)
+        assertTrue(l is Look.Covered)
+        assertEquals(Policy.Act.NONE, Policy { t }.decide(l))
+    }
+
+    @Test fun postTitleIsLeftAlone() {
+        assertTrue(TabFinder.look(homeUnderPost(listOf(Node("Post", null, 200, 100, 400, 200))), H) is Look.Covered)
+    }
+
+    @Test fun feedUnderHeaderDoesntCountAsCovered() {
+        // The timeline scrolls under X's header; its posts near the top must not stop the switch.
+        val root = Node(null, null, 0, 0, 1080, H, children = listOf(
+            home(true, false),
+            Node(null, null, 0, 0, 1080, H, children = listOf(Node("Back to the office today", null, 40, 100, 1040, 300)))))
+        assertEquals(Sel.FOR_YOU, (TabFinder.look(root, H) as Look.Tabs).selected)
     }
 
     @Test fun nothingOutsideHome() {
