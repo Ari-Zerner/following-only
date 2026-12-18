@@ -16,6 +16,8 @@ class Node(
     val ref: Any? = null,
     /** Shown on screen. X keeps its tab row in the view tree, hidden, while the feed is scrolled down. */
     val visible: Boolean = true,
+    /** Can be scrolled (a list). Used only to scroll X's feed back up so its tab row shows again. */
+    val scrollable: Boolean = false,
 ) {
     var parent: Node? = null
         private set
@@ -43,7 +45,9 @@ sealed class Look {
     /** [posts]: labels of the feed items under the tab row, top first (used only to tell when a post scrolls away). */
     /** [hidden]: the tab row is scrolled out of view (X hides it while scrolling down) but still in the tree. */
     class Tabs(val selected: Sel, val tap: Node, val forYou: Node, val posts: List<Post> = emptyList(),
-               val hidden: Boolean = false) : Look()
+               val hidden: Boolean = false, val list: Node? = null) : Look()
+    /** No tab row anywhere, but a big list fills the screen: home's feed scrolled down with X's header hidden, maybe. */
+    class Feed(val list: Node) : Look()
     /** The tab row is in X's view tree but another screen (an opened post) is drawn over it: leave it alone. */
     class Covered(val by: String) : Look()
     /** A "For you" near the top with no "Following" beside it (Explore, or X changed its layout). */
@@ -73,7 +77,7 @@ object TabFinder {
                 .sortedBy { it.top }.distinctBy { it.label }.take(12).map { Post(it.label, it.top) }
             return Look.Tabs(selection(f, g), clickTarget(g, f), f, posts)
         }
-        val f = forYous.firstOrNull() ?: return hiddenTabs(all, shown, screenHeight) ?: Look.NoTabs
+        val f = forYous.firstOrNull() ?: return hiddenTabs(all, shown, screenHeight) ?: feed(shown, screenHeight)
         val row = near.filter { sameRow(f, it) && it.label.isNotEmpty() && it.label.length <= 25 }
             .map { it.label }.distinct().take(8)
         return Look.Lone(row)
@@ -109,10 +113,21 @@ object TabFinder {
                 covering(row, shown, screenHeight)?.let { return Look.Covered(it) }
                 val posts = shown.filter { it.label.length >= 15 }.sortedBy { it.top }.distinctBy { it.label }.take(12)
                     .map { Post(it.label, it.top) }
-                return Look.Tabs(selection(f, g), clickTarget(g, f), f, posts, hidden = true)
+                return Look.Tabs(selection(f, g), clickTarget(g, f), f, posts, hidden = true, list = bigList(shown, screenHeight))
             }
         }
         return null
+    }
+
+    /** The biggest visible scrollable node taller than half the screen: the feed. */
+    private fun bigList(shown: List<Node>, screenHeight: Int): Node? =
+        shown.filter { it.scrollable && it.bottom - it.top > screenHeight / 2 }.maxByOrNull { (it.bottom - it.top) * (it.right - it.left) }
+
+    private fun feed(shown: List<Node>, screenHeight: Int): Look {
+        val list = bigList(shown, screenHeight) ?: return Look.NoTabs
+        val top = shown.filter { it.top < screenHeight * 0.15 && it.bottom > it.top && !list.contains(it) }
+        if (top.any { BACK.matches(it.label) || POST_TITLE.matches(it.label) }) return Look.NoTabs   // a post or other screen
+        return Look.Feed(list)
     }
 
     private fun size(n: Node): Int = 1 + n.children.sumOf { size(it) }
@@ -168,7 +183,13 @@ class Policy(private val now: () -> Long) {
     private var pressedThisVisit = false
     private var windowAt = Long.MIN_VALUE / 2
 
-    enum class Act { NONE, PRESS, GAVE_UP, WAIT }
+    enum class Act { NONE, PRESS, GAVE_UP, WAIT, SCROLL_UP }
+
+    /** The tab home last showed while its tab row was visible, this visit. */
+    private var lastSeen: Sel? = null
+    private var scrollUps = 0
+    private var scrollBurstStart = 0L
+    private var lastScrollUp = 0L
 
     companion object { const val SETTLE_MS = 400L }
 
@@ -178,7 +199,16 @@ class Policy(private val now: () -> Long) {
     /** [newWindow]: X opened or switched screens since the last look (not just scrolled), so it's a new visit. */
     fun decide(look: Look, newWindow: Boolean = false): Act {
         val t = now()
-        if (newWindow) { pressedThisVisit = false; windowAt = t }
+        if (newWindow) { pressedThisVisit = false; windowAt = t; lastSeen = null }
+        if (look is Look.Tabs && !look.hidden) lastSeen = look.selected
+        // Swiped to For you and scrolled down before the tabs could be pressed: X hides the header, so scroll the
+        // feed back up a little; the tab row comes back and the next look presses Following.
+        val list = when {
+            look is Look.Feed && lastSeen == Sel.FOR_YOU -> look.list
+            look is Look.Tabs && look.hidden && look.selected == Sel.FOR_YOU -> look.list
+            else -> null
+        }
+        if (list != null) return scrollUp(t)
         if (look !is Look.Tabs) return Act.NONE
         // X just opened or changed screens: give it a moment to draw. The service looks again after SETTLE_MS.
         if (t - windowAt < SETTLE_MS) return Act.WAIT
@@ -196,5 +226,13 @@ class Policy(private val now: () -> Long) {
         }
         pressesInBurst++; lastPress = t; pressedThisVisit = true
         return Act.PRESS
+    }
+
+    private fun scrollUp(t: Long): Act {
+        if (t < backoffUntil || t - lastScrollUp < 600) return Act.NONE
+        if (t - scrollBurstStart > 10_000) { scrollBurstStart = t; scrollUps = 0 }
+        if (scrollUps >= 4) { backoffUntil = t + 60_000; scrollUps = 0; return Act.GAVE_UP }
+        scrollUps++; lastScrollUp = t
+        return Act.SCROLL_UP
     }
 }

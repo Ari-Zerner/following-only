@@ -44,7 +44,8 @@ class FollowingService : AccessibilityService() {
             policy.events.forEach { AppLog.add(this, it) }; policy.events.clear()
             when (act) {
                 Policy.Act.PRESS -> press(look as Look.Tabs)
-                Policy.Act.GAVE_UP -> AppLog.add(this, "Following didn't stick after 4 presses; leaving X alone for a minute")
+                Policy.Act.GAVE_UP -> AppLog.add(this, "Couldn't get to Following after 4 tries; leaving X alone for a minute")
+                Policy.Act.SCROLL_UP -> scrollUp(look)
                 Policy.Act.WAIT -> { handler.removeCallbacks(recheck); handler.postDelayed(recheck, Policy.SETTLE_MS + 100) }
                 Policy.Act.NONE -> {}
             }
@@ -64,6 +65,15 @@ class FollowingService : AccessibilityService() {
         AppLog.add(this, if (tabs.hidden) "Switched to Following (tabs scrolled out of view)"
             else if (tabs.selected == Sel.FOR_YOU) "Switched to Following" else "Pressed Following (X didn't say which tab was on)")
         if (tabs.selected == Sel.FOR_YOU) AppLog.bumpSwitches(this)
+    }
+
+    /** Scroll X's feed back up so its hidden tab row shows; then look again. A list action, not a screen gesture. */
+    private fun scrollUp(look: Look) {
+        val list = (look as? Look.Feed)?.list ?: (look as? Look.Tabs)?.list
+        val ok = (list?.ref as? AccessibilityNodeInfo)?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD) == true
+        AppLog.add(this, if (ok) "For you was on with the tabs hidden; scrolled the feed up to reach them"
+            else "For you was on with the tabs hidden, and X wouldn't scroll the feed; left it alone")
+        if (ok) { handler.removeCallbacks(recheck); handler.postDelayed(recheck, 350) }
     }
 
     /** A For you with no Following beside it. Explore does this normally; logged rarely, in case X changed its home screen. */
@@ -93,7 +103,7 @@ class FollowingService : AccessibilityService() {
                 .map { toNode(it, depth + 1, limit) }
         return Node(info.text?.toString(), info.contentDescription?.toString(), r.left, r.top, r.right, r.bottom,
             selected = info.isSelected, clickable = info.isClickable, children = kids, ref = info,
-            visible = info.isVisibleToUser)
+            visible = info.isVisibleToUser, scrollable = info.isScrollable)
     }
 
     companion object { const val X_PACKAGE = "com.twitter.android" }

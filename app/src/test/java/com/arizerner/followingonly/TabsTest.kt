@@ -185,6 +185,40 @@ class TabsTest {
         assertTrue(TabFinder.look(root, H) is Look.Lone)
     }
 
+    // --- Swiped to For you and scrolled down fast: X's header (and its tab row) is gone from the tree ---
+    private fun feedOnly(vararg extra: Node) = TabFinder.look(Node(null, null, 0, 0, 1080, H, children = listOf(
+        Node(null, null, 0, 0, 1080, H, scrollable = true, children = listOf(Node(null, "Some post deep in the feed", 0, 100, 1080, 400)))) + extra), H)
+
+    @Test fun feedWithoutTabsIsSeen() { assertTrue(feedOnly() is Look.Feed) }
+
+    @Test fun postScreenIsNotAFeed() {
+        assertEquals(Look.NoTabs, feedOnly(Node(null, "Navigate up", 0, 80, 140, 220, clickable = true)))
+    }
+
+    @Test fun scrolledPastForYouScrollsBackUpThenSwitches() {
+        val p = Policy { t }
+        p.decide(following); t += 1000
+        assertEquals(Policy.Act.PRESS, p.decide(forYou))          // swiped over to For you; the press didn't land
+        t += 300; assertEquals(Policy.Act.SCROLL_UP, p.decide(feedOnly()))   // scrolled down fast: tabs gone
+        t += 400; assertEquals(Policy.Act.PRESS, p.decide(forYou))           // tabs back: press again
+        t += 800; assertEquals(Policy.Act.NONE, p.decide(following))
+        t += 1000; assertEquals(Policy.Act.NONE, p.decide(feedOnly()))       // Following, scrolled: leave it
+    }
+
+    @Test fun feedOnFollowingIsLeftAlone() {
+        val p = Policy { t }
+        p.decide(following)
+        t += 1000; assertEquals(Policy.Act.NONE, p.decide(feedOnly()))
+    }
+
+    @Test fun scrollUpGivesUp() {
+        val p = Policy { t }
+        p.decide(forYou)
+        repeat(4) { t += 700; assertEquals(Policy.Act.SCROLL_UP, p.decide(feedOnly())) }
+        t += 700; assertEquals(Policy.Act.GAVE_UP, p.decide(feedOnly()))
+        t += 700; assertEquals(Policy.Act.NONE, p.decide(feedOnly()))
+    }
+
     @Test fun nothingOutsideHome() {
         val p = Policy { t }
         assertEquals(Policy.Act.NONE, p.decide(Look.NoTabs))
