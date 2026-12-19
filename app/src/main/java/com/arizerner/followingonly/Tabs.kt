@@ -33,7 +33,8 @@ class Node(
     }
 }
 
-enum class Sel { FOR_YOU, FOLLOWING, UNKNOWN }
+/** OTHER: another tab in the row is on (a list Ari pinned to home). UNKNOWN: X doesn't say which tab is on. */
+enum class Sel { FOR_YOU, FOLLOWING, OTHER, UNKNOWN }
 
 /** A label under the tab row and where it sits on screen. */
 data class Post(val label: String, val top: Int)
@@ -156,8 +157,16 @@ object TabFinder {
         return when {
             f == true && g != true -> Sel.FOR_YOU
             g == true && f != true -> Sel.FOLLOWING
+            f != true && g != true && otherTabSelected(forYou, following) -> Sel.OTHER
             else -> Sel.UNKNOWN   // neither (or both) reports it: X isn't telling us which tab is on
         }
+    }
+
+    /** Whether something in the tab row besides For you and Following reports itself selected. */
+    private fun otherTabSelected(forYou: Node, following: Node): Boolean {
+        val row = generateSequence(forYou) { it.parent }.firstOrNull { it.contains(following) } ?: return false
+        val inRow = mutableListOf<Node>().also { out -> row.children.forEach { walk(it, out) } }
+        return inRow.any { it.selected && !it.contains(forYou) && !it.contains(following) }
     }
 
     private fun clickTarget(g: Node, f: Node): Node {
@@ -181,6 +190,8 @@ class Policy(private val now: () -> Long) {
     private var burstStart = 0L
     private var backoffUntil = 0L
     private var pressedThisVisit = false
+    /** X has said which tab is on before, so "neither" means another tab is on (a list), not that X won't say. */
+    private var reportsSelection = false
     private var windowAt = Long.MIN_VALUE / 2
 
     enum class Act { NONE, PRESS, GAVE_UP, WAIT, SCROLL_UP }
@@ -201,6 +212,7 @@ class Policy(private val now: () -> Long) {
         val t = now()
         if (newWindow) { pressedThisVisit = false; windowAt = t; lastSeen = null }
         if (look is Look.Tabs && !look.hidden) lastSeen = look.selected
+        if (look is Look.Tabs && look.selected != Sel.UNKNOWN) reportsSelection = true
         // Swiped to For you and scrolled down before the tabs could be pressed: X hides the header, so scroll the
         // feed back up a little; the tab row comes back and the next look presses Following.
         val list = when {
@@ -216,7 +228,8 @@ class Policy(private val now: () -> Long) {
         val want = when (look.selected) {
             Sel.FOLLOWING -> { pressesInBurst = 0; return Act.NONE }
             Sel.FOR_YOU -> true
-            Sel.UNKNOWN -> !look.hidden && !pressedThisVisit   // can't tell which tab is on: press Following once per visit, not after every scroll
+            Sel.OTHER -> return Act.NONE
+            Sel.UNKNOWN -> !look.hidden && !reportsSelection && !pressedThisVisit   // can't tell which tab is on: press Following once per visit, not after every scroll
         }
         if (!want || t - lastPress < 700) return Act.NONE
         if (t - burstStart > 10_000) { burstStart = t; pressesInBurst = 0 }

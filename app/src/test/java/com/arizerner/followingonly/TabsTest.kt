@@ -219,6 +219,25 @@ class TabsTest {
         t += 700; assertEquals(Policy.Act.NONE, p.decide(feedOnly()))
     }
 
+    // --- A list pinned to home as a third tab ---
+    private fun withList(listSel: Boolean) = TabFinder.look(Node(null, null, 0, 0, 1080, H, children = listOf(
+        Node(null, null, 0, 300, 1080, 420, children = listOf(
+            tab("For you", 0, false), tab("Following", 400, false), tab("Friends", 800, listSel))))), H)
+
+    @Test fun listTabIsLeftAlone() {
+        assertEquals(Sel.OTHER, (withList(true) as Look.Tabs).selected)
+        assertEquals(Policy.Act.NONE, Policy { t }.decide(withList(true)))
+    }
+
+    @Test fun swipingFromFollowingToAListIsLeftAlone() {   // even if X doesn't mark the list tab itself as selected
+        val p = Policy { t }
+        p.decide(following, newWindow = true)
+        t += 2000; assertEquals(Policy.Act.NONE, p.decide(following))
+        t += 2000; assertEquals(Policy.Act.NONE, p.decide(withList(false)))
+        t += 1000; assertEquals(Policy.Act.NONE, p.decide(feedOnly()))
+        t += 2000; assertEquals(Policy.Act.PRESS, p.decide(forYou))
+    }
+
     @Test fun nothingOutsideHome() {
         val p = Policy { t }
         assertEquals(Policy.Act.NONE, p.decide(Look.NoTabs))
